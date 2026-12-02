@@ -254,8 +254,8 @@ async def scenario(b, scn, port):
                       and hub['same'], tag + ': nodes on a switch: the switch is drawn between the router and them, their cables leave from it, a node is traced through it, '
                       'one figure for it everywhere (%s)' % hub)
                 # in smaller windows too: the switch never on a node's drawing or behind the router, and nothing under or over a label
-                fit = []
-                for w, h in ((1440, 900), (1180, 760)):
+                fit = []; ipad = None
+                for w, h in ((1440, 900), (1180, 760), (1024, 768)):
                     await pg.set_viewport_size({'width': w, 'height': h}); await pg.wait_for_timeout(700)
                     r = await pg.evaluate(ROOM); u = await pg.evaluate(LINES_UNDER); c = await pg.evaluate(LABEL_COVERS)
                     # behind the router: drawn before it (less deep) where the two drawings meet, so the router hides it. Beside it,
@@ -263,7 +263,18 @@ async def scenario(b, scn, port):
                     behind = await pg.evaluate("""() => { const L = Arteria.state.layout, T = Arteria._t, rt = T.objRouter(Arteria.state.net.router.model);
                         return L.wired.filter(x => { const o = T.objDevice('hub', 'switch', x.slot.cx, x.slot.cy, 'L'); return x.hub && o.depth < rt.depth && T.hullsMeet(o.hull(), rt.hull(), 0); }).length; }""")
                     fit.append((w, [o for o in r['on'] if 'port:' in o], u, c, behind))
+                    if w == 1024 and scn == 'meshswitch':   # an iPad's expanded view: three nodes on a small floor
+                        await pg.wait_for_timeout(1500)
+                        ipad = await pg.evaluate("""() => { const A = Arteria.state, net = A.net, b = d => (d.sdn || 0) + (d.sup || 0);
+                            const tray = () => A.layout.tray.map(d => d.id), hubs = A.layout.hubs.length, w = tray(), key = A.hubFit.key;
+                            A.hubFit = { key: key, spot: null }; A.stands = null; Arteria.render(); const wo = tray();
+                            A.hubFit = null; A.stands = null; Arteria.render();
+                            const top = net.devs.filter(d => !d.hubOnly).sort((x, y) => b(y) - b(x)).slice(0, 4).map(d => d.id), lost = w.filter(id => wo.indexOf(id) < 0);
+                            return { hubs: hubs, lost: lost.length, busy: lost.filter(id => top.indexOf(id) >= 0).length, again: A.layout.hubs.length }; }""")
                 await pg.set_viewport_size({'width': 1600, 'height': 900}); await pg.wait_for_timeout(500)
+                if scn == 'meshswitch':
+                    check(ipad and ipad['hubs'] == 1 and ipad['lost'] <= 2 and ipad['busy'] == 0 and ipad['again'] == 1,
+                          tag + ': a small expanded view with three nodes: the switch is drawn, moving at most two quiet devices into the group (%s)' % ipad)
                 check(all(not f[1] and not f[2] and f[3] == 0 and f[4] == 0 for f in fit), tag + ': in smaller windows, the switch is on no node\'s drawing, not behind the router, and lines and labels keep apart (%s)' % fit)
             else:
                 check(hub['hubs'] == 0 and hub['nodes'] == 0, tag + ': a node wired behind another, or a node not read: no switch drawn in front of the nodes (%s)' % hub)
