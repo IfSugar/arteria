@@ -1177,6 +1177,9 @@ ok(!rlbad.length, 'Renaming rewrites only that device\'s entry in the router\'s 
 		'on the map: the switch by the router, the nodes\' cables from it, a node traced through it, and no device fewer on a stand',
 		JSON.stringify({ hubs: L1.hubs.length, at: hw && [hw.slot.cx, hw.slot.cy], tray: L1.tray.length, without: L0.tray.length, link: m1.svg.indexOf('data-link="port:eth1"') >= 0, ch }));
 	T.useGeom(keepG); A.stands = null; A.slot = {}; A.nodeZones = null; A.hubFit = null; A.layout = null;
+	// the readout's path goes through the switch whether the map draws it or not (a crowded map, the Flow view)
+	const keepSel = A.sel; A.sel = n1.nodes[1].id; const rp = T.readoutFor(n1).path; A.sel = keepSel;
+	ok(rp === 'RT-AX86U → Switch on LAN 1 → ' + n1.nodes[1].name, 'a node\'s path goes through the switch in front of it, drawn or not', rp);
 }
 
 process.exit(fails ? 1 : 0);

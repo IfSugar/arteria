@@ -2508,7 +2508,7 @@ function genSlots(g) {
 	g.nodeSlots = [
 		{ zone: z0, cx: z0[0] + 1.15, cy: g.y0 + 0.95 },
 		{ zone: z1, cx: g.x0 + 1.3, cy: z1[1] + 1.3 },
-		{ zone: z2, cx: z2[0] + 1.2, cy: z2[1] + 1.2 }
+		{ zone: z2, cx: Math.max(z2[0] + 1.2, RT[2] + 2.2), cy: z2[1] + 1.2 }   /* clear of the router's front corner, where a switch may stand */
 	].slice(0, g.nodes);
 	var keep = [RT].concat(wanArea(g), [[g.wx - 0.675, g.y0, g.wx + 0.725, g.wy - 0.475], [g.x0, 3.9, 3.2, 6.9]]);   /* router, internet and its pipe, the fibre from the wall, the tray */
 	var inFloor = function (s) { return s.cx - 1.4 > g.x0 && s.cx + 1.4 < g.x1 && s.cy - 1.3 > g.y0 && s.cy + 1.3 < g.y1; };
@@ -3051,21 +3051,21 @@ function mapLayout(net) {
 		});
 		return p;
 	};
-	var plan = function (hs) {   /* hs: the switches, from hubsFor, or none */
-		var p = { hubs: hs ? hs.hubs : [], hubOf: hs ? hs.hubOf : {} };
+	var plan = function (hs, cut) {   /* hs: the switches, from hubsFor, or none; cut: stands a zone gives up to them ({ n1: 1 }) */
+		var p = { hubs: hs ? hs.hubs : [], hubOf: hs ? hs.hubOf : {} }, less = function (g, n) { return Math.max(0, n - ((cut && cut[g]) || 0)); };
 		/* wired */
 		var wslots = G.wiredSlots.filter(function (s) { return !(s.needsNoNodeB && nodeB); });
 		var wired = visible.filter(function (dv) { return dv.link === 'wired' && !dv.node; });   /* the router's ports; a node's are in its zone */
 		if (p.hubs.length) wired = wired.filter(function (dv) { return !p.hubs.some(function (h) { return h.dev === dv; }); });
-		var wk = pickStands(wired, wslots.length, 'w');
+		var wn = less('w', wslots.length), wk = pickStands(wired, wn, 'w');
 		p.needed = visible.length - p.hubs.filter(function (h) { return !h.dev.hubOnly; }).length;   /* the devices that need a stand of the fit's */
 		/* the router's Wi-Fi clients */
 		var direct = visible.filter(function (dv) { return dv.link === 'wifi' && !dv.node; });
-		var dn = Math.min(G.wifiSlots.length, G.wifiMax || G.wifiSlots.length), dk = pickStands(direct, dn, 'r');
+		var dn = less('r', Math.min(G.wifiSlots.length, G.wifiMax || G.wifiSlots.length)), dk = pickStands(direct, dn, 'r');
 		/* each node's clients */
-		var zones = [{ list: wk, all: wired, n: wslots.length, g: 'w', slots: wslots }];
+		var zones = [{ list: wk, all: wired, n: wn, g: 'w', slots: wslots }];
 		shownNodes.forEach(function (n, i) {
-			var mine = visible.filter(function (dv) { return dv.node === n; }), sl = G.nodeSlots[i].dev, cap = Math.min(sl.length, G.nodeMax || sl.length);
+			var mine = visible.filter(function (dv) { return dv.node === n; }), sl = G.nodeSlots[i].dev, cap = less('n' + i, Math.min(sl.length, G.nodeMax || sl.length));
 			zones.push({ list: pickStands(mine, cap, 'n' + i), all: mine, n: cap, g: 'n' + i, slots: sl });
 		});
 		zones.push({ list: dk, all: direct, n: dn, g: 'r', slots: G.wifiSlots });
@@ -3097,8 +3097,20 @@ function mapLayout(net) {
 		var most = Math.max.apply(null, tries.map(function (g) { return g.n; }));
 		return tries.filter(function (g) { return g.n === most; })[0];
 	};
+	/* The map with the switches at a spot. Their cables to the nodes can take stands from a node's zone (or the router's), and
+	   then whoever stood there went to the tray, busy or not: the zone gives those stands up instead, and keeps its busiest */
+	var hubPlan = function (spot, cut) {
+		var p = plan(hubsFor(spot), cut), g = fresh(p);
+		if (!cut && p.needed - g.n > 0) {
+			var c = null;
+			p.zones.forEach(function (z) { var k = z.list.filter(function (dv) { return !g.at[dv.id]; }).length; if (k) (c = c || {})[z.g] = k; });
+			if (c) { var p2 = plan(hubsFor(spot), c), g2 = fresh(p2); if (g2.n >= g.n) { p = p2; g = g2; cut = c; } }
+		}
+		return { p: p, g: g, cut: cut || null };
+	};
 	/* The switches nodes are on are drawn only where they cost no device its stand: every device that stands without them
-	   stands with them, the busy ones as much as the quiet. Decided once for the switches and their nodes: the first one by
+	   stands with them, the busy ones as much as the quiet (on a map that already groups its quieter devices, at most two more
+	   of those, see covers). Decided once for the switches and their nodes: the first one by
 	   each corner of the router's plate in turn, nearest to its nodes first; the map without them is laid out only when one
 	   leaves a device on the tray, to see whether it costs that device its stand. Kept while the devices change,
 	   with one fit each time (and the one without them only when a device is left on the tray); after a "no", tried again (the
@@ -3109,14 +3121,24 @@ function mapLayout(net) {
 	else {
 		var hk = JSON.stringify([G.key, hs0.hubs.map(function (h) { return [h.dev.id, h.dev.name, L.nodes.filter(function (x) { return hs0.hubOf[x.node.id] === h.dev.id; }).map(function (x) { return x.node.id; })]; })]);
 		var hc = A.hubFit && A.hubFit.key === hk ? A.hubFit : null, now = Date.now(), p0, g0, retry = false;
-		var covers = function (g, g0) { return Object.keys(g0.at).every(function (id) { return !!g.at[id]; }); };   /* every device that stands without the switches stands with them */
+		/* every device that stands without the switches stands with them. Unless the map already groups its quieter devices
+		   (+N more): then the switches may move up to two more there, the quietest of their zones (see hubPlan), and none of
+		   the four busiest on the map. A crowded map with three nodes (a small expanded view) has no corner that costs nothing,
+		   and the switch says more about the network than a quiet device does */
+		var covers = function (g, g0) {
+			var lost = Object.keys(g0.at).filter(function (id) { return !g.at[id]; });
+			if (!lost.length) return true;
+			if (!g0.tray || lost.length > 2) return false;
+			var b = function (id) { return busy(net.byId[id] || {}); }, top = Object.keys(g0.at).sort(function (x, y) { return b(y) - b(x); }).slice(0, 4);
+			return lost.every(function (id) { return top.indexOf(id) < 0; });
+		};
 		if (hc) {
-			pl = plan(hc.spot ? hubsFor(hc.spot) : null);
+			pl = hc.spot ? plan(hubsFor(hc.spot), hc.cut) : plan(null);
 			if (hc.devs !== pl.base) {   /* other devices */
 				if (hc.spot) {
-					var g1 = fresh(pl), lost = pl.needed - g1.n;
-					done = g1;
-					if (lost > 0) { p0 = plan(null); g0 = fresh(p0); if (!covers(g1, g0)) { pl = p0; done = g0; hc.spot = null; hc.at = now; } }
+					var h1 = hubPlan(hc.spot), g1 = h1.g, lost = h1.p.needed - g1.n;
+					pl = h1.p; done = g1; hc.cut = h1.cut;
+					if (lost > 0) { p0 = plan(null); g0 = fresh(p0); if (!covers(g1, g0)) { pl = p0; done = g0; hc.spot = null; hc.cut = null; hc.at = now; } }
 				} else if (now - hc.at >= 20000) { hc = null; retry = true; }
 				if (hc) hc.devs = pl.base;
 			}
@@ -3124,12 +3146,12 @@ function mapLayout(net) {
 		if (!hc) {   /* every corner for new switches or nodes; on a retry, the two nearest */
 			var far = near(L.nodes.filter(function (x) { return hs0.hubs[0].dev.hub.nodes.indexOf(x.node) >= 0; }));
 			var spots = HUB_SPOTS.filter(spotClear).sort(function (a, b) { return far(a) - far(b) || HUB_SPOTS.indexOf(a) - HUB_SPOTS.indexOf(b); }).slice(0, retry ? 2 : 3);
-			hc = A.hubFit = { key: hk, spot: null, at: now };
+			hc = A.hubFit = { key: hk, spot: null, cut: null, at: now };
 			p0 = null; g0 = null;
 			for (var i = 0; i < spots.length; i++) {
-				var pi = plan(hubsFor(spots[i])), gi = fresh(pi), li = pi.needed - gi.n;
+				var hi = hubPlan(spots[i]), pi = hi.p, gi = hi.g, li = pi.needed - gi.n;
 				if (li > 0 && !p0) { p0 = plan(null); g0 = fresh(p0); }
-				if (li <= 0 || covers(gi, g0)) { hc.spot = spots[i]; pl = pi; done = gi; break; }
+				if (li <= 0 || covers(gi, g0)) { hc.spot = spots[i]; hc.cut = hi.cut; pl = pi; done = gi; break; }
 			}
 			if (!hc.spot) { pl = p0 || plan(null); done = g0; }
 			hc.devs = pl.base;
@@ -4061,6 +4083,7 @@ function linkShort(dv) {
 }
 
 /* ---------------------------------------------------------------- the readout card (both views) */
+function hubOfNode(net, n) { return (net.hubs || []).filter(function (h) { return h.hub && h.hub.nodes.indexOf(n) >= 0; })[0] || null; }
 function readoutFor(net) {
 	/* Whole network: everything your devices received and sent. That's the internet plus local traffic:
 	   between your own devices, and to or from the router itself (its pages, DNS, a USB share). The bar
@@ -4099,7 +4122,7 @@ function readoutFor(net) {
 		dn = n.online ? n.bh.dn : null; up = n.online ? n.bh.up : null;
 		sdn = pct(dn, net.total.dn) + '% goes through the node'; sup = pct(up, net.total.up) + '% comes through the node';
 		k1 = 'Backhaul signal'; v1 = dbm(n.bhRssi); k2 = 'Link rate'; v2 = n.bhPhy ? n.bhPhy + ' Mb/s' : '—';
-		var hb = A.layout && A.layout.hubOf && net.byId[A.layout.hubOf[n.id]];   /* on a switch drawn by the router */
+		var hb = hubOfNode(net, n);   /* on a switch in front of it: drawn or not (a crowded map, the Flow view), it's there */
 		path = rname + (hb ? ' → ' + hb.name : '') + (n.via ? ' → ' + n.via.name : '') + ' → ' + n.name;
 		note = { ok: 'Its devices are counted on the node and read over SSH.', nokey: 'Per-device data needs node access: run arteria.sh nodekey.', hostkey: 'Its SSH identity changed: run arteria.sh nodekey.',
 			down: 'Not answering over SSH: showing its backhaul total.', busy: 'Not read while the router is busy: showing its backhaul total.', crash: 'Something on the node crashed reading it: run arteria.sh nodes test.', wait: 'Connecting to the node…', off: 'Node access is off: backhaul total only.' }[n.state] || '';
@@ -4113,7 +4136,7 @@ function readoutFor(net) {
 		sdn = pct(dn, net.total.dn) + '% of all download'; sup = pct(up, net.total.up) + '% of all upload';
 		if (dv.link === 'wired') { k1 = 'Port'; v1 = dv.portLabel; k2 = 'Link rate'; v2 = dv.speed ? dv.speed + ' Mb/s' : '—'; }
 		else { k1 = 'Signal'; v1 = dbm(dv.rssi); k2 = 'Link rate'; v2 = dv.phy ? dv.phy + ' Mb/s' : '—'; }
-		var hd = dv.node && A.layout && A.layout.hubOf && net.byId[A.layout.hubOf[dv.node.id]];   /* its node on a switch drawn by the router */
+		var hd = dv.node && hubOfNode(net, dv.node);   /* its node on a switch in front of it */
 		path = rname + (hd ? ' → ' + hd.name : '') + (dv.node ? ' → ' + dv.node.name : '') + (dv.sw ? ' → switch' : '') + ' → ' + dv.name;
 		note = dv.link === 'wired' ? (dv.behind ? (dv.self ? 'The port counts the switch and its ' + devsTxt(dv.count) + ' together.' : dv.count + ' devices share this port: their traffic is added up.')
 				: (dv.node ? 'Measured on ' + dv.node.name + '\'s port counters, read over SSH.' : 'Measured on the port counters.'))
