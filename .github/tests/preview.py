@@ -296,7 +296,10 @@ def sample(seq):
             nodes.append({'mac': '02:10:00:00:00:9%d' % k, 'ip': '192.168.50.2%d' % k, 'model': ['RT-AC86U', 'ZenWiFi_XD6', 'RP-AX58'][k - 1], 'alias': alias, 'sta': bh,
                           'state': 'ok', 'up': '%.2f' % (30000.0 + t),
                           'c': [['wl1.1', '5', '02:CC:00:00:01:%02d' % k, counter(rate, t, 320 + k, 9e9), counter(rate * 0.1, t, 330 + k, 1e9), -58, 600, 600, 5000, 0, 'ax', 2, 80]]})
-    return {'v': 1, 'seq': seq, 'up': '%.2f' % up, 'epoch': int(time.time()), 'ms': 41, 'router': {'model': 'RT-AX86U', 'fw': '3004.388.13_0', 'load': '1.39'},
+    rt = {'model': 'RT-AX86U', 'fw': '3004.388.13_0', 'load': '1.39'}
+    if SCN == 'mesh4':   # the router's own AiMesh location, set on the AiMesh page
+        rt['alias'] = 'Living room'
+    return {'v': 1, 'seq': seq, 'up': '%.2f' % up, 'epoch': int(time.time()), 'ms': 41, 'router': rt,
             'interval': 2, 'nodes_mode': 'on', 'wan': 'eth0', 'ports': ['eth4', 'eth3', 'eth2', 'eth1', 'eth5'], 'own': OWN,
             'links': [['eth0', 1, 1000], ['eth4', 1 if any(d[3] == 'eth4' for d in DEVICES) else 0, 1000 if any(d[3] == 'eth4' for d in DEVICES) else -1], ['eth3', 1 if WIREDBH else 0, 1000 if WIREDBH else -1], ['eth2', 0, -1], ['eth1', 0, -1], ['eth5', 1, 2500]],
             'macs': [[d[3], d[0]] for d in wired] + ([['eth3', NODE]] if WIREDBH else []), 'ifs': ifs, 'sta': sta, 'nodes': nodes,

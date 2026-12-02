@@ -710,6 +710,8 @@ sample_init() {
 	PORTS=$(lan_ports | tr '\n' ' ')
 	WAN_IF=$(wan_if); WAN2_IF=$(wan2_if)
 	MODEL=$(nvram get productid)
+	# the router's AiMesh location, set on the AiMesh page like each node's (the firmware keeps the router's in cfg_alias)
+	RALIAS=$(nvram get cfg_alias | tr -cd '\040-\176' | cut -c1-40)
 	FW=$(fw_version)
 	OWN=$(own_macs | awk '{ printf "%s\"%s\"", (c++ ? "," : ""), $1 }')
 	PORT=$(ssh_port); SSHUSER=$(ssh_user); BATCH=$(ssh_batch); KEYARGS=$(key_args)
@@ -733,7 +735,7 @@ sample_init() {
 
 sample_json() {   # seq ms -> one sample as JSON on stdout
 	printf '{"v":1,"seq":%s,"up":"%s","epoch":%s,"ms":%s,' "$1" "$(cut -d' ' -f1 "$PROC/uptime")" "$(now)" "$2"
-	printf '"router":{"model":"%s","fw":"%s","load":"%s","cpus":%s,"mem":%s,"busy":%s},' "$(js "$MODEL")" "$(js "$FW")" "$(cut -d' ' -f1 "$PROC/loadavg")" "${CPUS:-2}" "$(jnum "${MEMMB:--}")" "${HEALTH:-0}"
+	printf '"router":{"model":"%s","alias":"%s","fw":"%s","load":"%s","cpus":%s,"mem":%s,"busy":%s},' "$(js "$MODEL")" "$(js "$RALIAS")" "$(js "$FW")" "$(cut -d' ' -f1 "$PROC/loadavg")" "${CPUS:-2}" "$(jnum "${MEMMB:--}")" "${HEALTH:-0}"
 	printf '"interval":%s,"nodes_mode":"%s","wan":"%s","wan2":"%s","ports":[%s],"plab":{%s},"nets":[%s],"own":[%s],' "${EFF:-$INTERVAL}" "$NODES" "$WAN_IF" "$WAN2_IF" "$PORTS_JSON" "$PLAB_JSON" "$NETS_JSON" "$OWN"
 	printf '"links":'; cat "$TMPD/links.json" 2>/dev/null || printf '[]'
 	printf ',"macs":'; cat "$TMPD/macs.json" 2>/dev/null || printf '[]'

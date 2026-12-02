@@ -102,7 +102,7 @@ ssh admin@192.168.50.1 'sh /tmp/arteria-install/arteria.sh install; rm -rf /tmp/
 
 ## AiMesh nodes
 
-The router only knows each node's backhaul total. To show the devices on a node, Arteria asks the node itself, over SSH, while the page is open: one session per node, running a small read-only loop that prints its clients' counters. The session ends when you close the page (or after 30 minutes).
+The router only knows each node's backhaul total. To show the devices on a node, Arteria asks the node itself, over SSH, while the page is open: one session per node, running a small read-only loop that prints its clients' counters. The session ends when you close the page (or after 30 minutes). Each node is named by its AiMesh location (set on the AiMesh page), and so is the router once you give it one; without one, the router shows its model.
 
 - **A key only the router holds.** The installer, or `arteria.sh nodekey` later, creates a key in `/jffs/addons/arteria/node_key` and adds it to each node, asking for the node's password once (your router's admin password; it goes to the node only and is never stored). It also adds the key to the router's own *Authorized Keys*, because AiMesh copies that list to the nodes. The key never leaves the router (root only), but a JFFS backup includes it, so keep backups private.
 - **Already logging in to your nodes from the router?** If root has a key that opens them (`~/.ssh/id_dropbear`, as the forum's passwordless guide and the Wireless Report addon set up), Arteria uses it, and trusts each node as root's `known_hosts` does: nothing to set up.
