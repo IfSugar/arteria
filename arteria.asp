@@ -1026,9 +1026,13 @@ function cleanSample(d) {
 				a: (Array.isArray(n.a) ? n.a : []).filter(isMac).slice(0, 128) };
 		}) };
 }
+function rtName(net) { return net.router.name || net.router.model || 'Router'; }   /* its AiMesh location, else its model */
 function buildNet(d) {
 	d = cleanSample(d);
-	var t = parseFloat(d.up), own = {}, bh = {}, net = { router: d.router, nodes: [], devs: [], hubs: [], byId: {}, ms: d.ms, interval: d.interval, epoch: d.epoch };
+	var t = parseFloat(d.up), own = {}, bh = {}, net = { router: {}, nodes: [], devs: [], hubs: [], byId: {}, ms: d.ms, interval: d.interval, epoch: d.epoch };
+	/* the router: named by its AiMesh location when one is set (the AiMesh page), as the nodes are; its model is in the details */
+	for (var rk in d.router) if (Object.prototype.hasOwnProperty.call(d.router, rk)) net.router[rk] = d.router[rk];
+	net.router.name = String(d.router.alias || '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 40) || d.router.model || 'Router';
 	(d.own || []).forEach(function (m) { own[m] = 1; });
 	var ifs = {};
 	(d.ifs || []).forEach(function (r) { ifs[r[0]] = r; });
@@ -2826,7 +2830,7 @@ function fitStands(net, nodes, zones, tray, hidden, prev, hubs0) {
 	}
 	var x3 = function (x) { return G.big ? thirdLine(x) : ''; };
 	var thing = function (id, o, name, third, wide) { var e = { id: id, bb: o.bbox(), hull: o.hull(), ax: o.anchor[0], wide: wide, w: labelW(id, name, third), hub: o.hub, tg: o.target }; R.objs.push(e); fixed.push(e); return e; };
-	var rt = thing('router', objRouter(net.router.model), net.router.model || 'Router', '', true), HR = rt.hub || P(7.1, 7.1, 2.2);
+	var rt = thing('router', objRouter(net.router.model), rtName(net), '', true), HR = rt.hub || P(7.1, 7.1, 2.2);
 	thing('wan', objWan(), 'Internet', '');
 	var hubs = { r: { pt: HR, id: 'router' } };
 	var slotOf = function (node) { for (var i = 0; i < nodes.length; i++) if (nodes[i].node === node) return nodes[i].slot; return null; };
@@ -3069,7 +3073,7 @@ function mapLayout(net) {
 		p.zones = zones;
 		/* (once the first rates are in, the picks are made anew, and so is the fit: the first one had no traffic to go by) */
 		p.hsig = p.hubs.map(function (h) { return [h.dev.id, h.dev.name, HUB_SPOTS.indexOf(h.slot), L.nodes.filter(function (x) { return p.hubOf[x.node.id] === h.dev.id; }).map(function (x) { return x.node.id; })]; });
-		p.base = JSON.stringify([G.key, !!A.gotAny, net.router.model, L.nodes.map(function (x) { return [x.node.id, x.node.name, x.node.model]; }), L.hidden.length,
+		p.base = JSON.stringify([G.key, !!A.gotAny, net.router.model, rtName(net), L.nodes.map(function (x) { return [x.node.id, x.node.name, x.node.model]; }), L.hidden.length,
 			zones.map(function (z) { return ids(z.all); }), p.hsig]);
 		p.key = JSON.stringify([p.base, zones.map(function (z) { return ids(z.list); })]);
 		return p;
@@ -3467,7 +3471,7 @@ function textW(s, bold, size) {
 function placeLabels(net, L, objs, arcs) {
 	var R = new Room(), out = [], byId = {};
 	objs.forEach(function (o) { byId[o.id] = o; });
-	var items = [{ id: 'router', name: net.router.model || 'Router' }, { id: 'wan', name: 'Internet' }];
+	var items = [{ id: 'router', name: rtName(net) }, { id: 'wan', name: 'Internet' }];
 	L.nodes.forEach(function (x) { items.push({ id: x.node.id, name: x.node.name, x3: G.big ? thirdLine(x.node) : '' }); });
 	L.wired.concat(L.devs).forEach(function (x) { items.push({ id: x.dev.id, name: x.dev.name, x3: G.big ? thirdLine(x.dev) : '', lab: x.lab }); });
 	if (L.tray.length || L.hidden.length) items.push({ id: 'more', name: trayName(L.tray, L.hidden) });
@@ -4001,7 +4005,7 @@ function renderFlow(net) {
 	R.br.rt.setAttribute('y', n1(rtop)); R.br.rt.setAttribute('height', n1(Math.max(Hr, 0.01)));
 	T('src:wan', src.wan.top + src.wan.h / 2); T('src:loc', src.loc.top + src.loc.h / 2); T('rt', rtop - 10); T('rtb', rtop + Hr + 17);
 	R.t['agg:wan'].textContent = full(net.wan[f]); R.t['agg:loc'].textContent = full(net.local[f]);
-	R.t.rtname.textContent = net.router.model || 'Router';
+	R.t.rtname.textContent = rtName(net);
 	R.t['agg:rt'].textContent = full(gs.reduce(function (a, g) { return a + gVal(g, f); }, 0));
 	gs.forEach(function (g) {
 		var Gr = grp[g.id];
@@ -4067,7 +4071,7 @@ function readoutFor(net) {
 	var k1 = 'Clients', v1 = net.clients + ' online', k2 = 'Local traffic', v2 = full(net.local.dn), path = 'Through the router';
 	var note = A.tab === 'map' ? 'Tap a device or its label on the map to trace its path.' : 'Tap a device row to trace it through the ribbons.', tone = INK2;
 	var pct = function (a, b) { return a === null || !(b > 0) ? 0 : Math.max(0, Math.min(100, Math.round(100 * a / b))); };
-	var rname = net.router.model || 'Router';
+	var rname = rtName(net);
 	if (id === 'wan') {
 		d = { icon: 'globe', badge: 'WAN', name: 'Internet', link: 'WAN port · ' + (net.wanIf || '?') };
 		dn = net.wan.dn; up = net.wan.up;

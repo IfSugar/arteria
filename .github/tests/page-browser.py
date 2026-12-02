@@ -154,6 +154,16 @@ async def scenario(b, scn, port):
             check('+2 nodes' in lb and note.startswith('No room on the map for Garage (1 device) and Loft (1 device).') and zones == 'Hall,Office',
                tag + ': four nodes: the busiest two get zones, the tray and its list name the other two (' + zones + ')')
             await pg.keyboard.press('Escape'); await pg.wait_for_timeout(200)
+            # the router's AiMesh location names it, as the nodes' do; its model stays in the details
+            await pg.click('#arMapLabels .ar-lb[data-id="node:02:10:00:00:00:80"]'); await pg.wait_for_timeout(300)
+            path = await pg.evaluate("document.getElementById('arRoPath').textContent")
+            await pg.click('#arMapLabels .ar-lb[data-id="node:02:10:00:00:00:80"]'); await pg.wait_for_timeout(300)
+            rt = await pg.evaluate("""() => [(document.querySelector('#arMapLabels .ar-lb[data-id="router"]') || {}).innerText || '', document.getElementById('arRoLink').textContent]""")
+            await pg.click('#arTabFlow'); await pg.wait_for_timeout(400)
+            rt.append(await pg.evaluate("(document.querySelector('#arFlow [data-t=\"rtname\"]') || {}).textContent === 'Living room'"))
+            await pg.click('#arTabMap'); await pg.wait_for_timeout(300)
+            check(rt[0].startswith('Living room') and rt[1].startswith('RT-AX86U ·') and path.startswith('Living room → Hall') and rt[2],
+                  tag + ': the router is named by its AiMesh location, on the map, in Flow and in paths; its model stays in the details (%s; %s; %s)' % (rt[0].split('\n')[0], rt[1], path))
         if scn == 'wired':   # a switch lists its devices, one of them picked is traced to the switch; a node's wired device and guest network
             sw = await pg.evaluate("(Arteria.state.net.devs.find(d => d.behind) || {}).id || ''")
             await pg.click('#arMapLabels .ar-lb[data-id="%s"]' % sw); await pg.wait_for_timeout(300)

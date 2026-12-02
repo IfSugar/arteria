@@ -399,6 +399,10 @@ try {
 } catch (e) { threw = e.message; }
 ok(!threw, 'a sample or a name of the wrong type doesn\'t throw', threw);
 A.names = AR.parseNames({});
+// the router: named by its AiMesh location when one is set, else its model; the model is kept for its drawing
+{ const nm = r => AR.buildNet(smp({ router: r })).router, a = nm({ model: 'GT-AXE16000', alias: 'Living\u0007 room ' }), b = nm({ model: 'GT-AXE16000', alias: '' }), c = nm({ alias: 5 }), d = nm('x');
+  ok(a.name === 'Living room' && a.model === 'GT-AXE16000' && b.name === 'GT-AXE16000' && c.name === '5' && d.name === 'Router',
+	'the router is named by its AiMesh location, else its model', [a.name, b.name, c.name, d.name].join('|')); }
 const eg = T.flowGroups(AR.buildNet(smp()));
 ok(eg.length === 1 && eg[0].rows.length === 0, 'Flow with nothing connected still has a group to draw', eg.length);
 

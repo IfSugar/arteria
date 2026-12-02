@@ -60,6 +60,7 @@ cat > "$B/nvram" <<EOF
 case "\$2" in
 	sshd_authkeys) cat "$t/router-authkeys" 2>/dev/null ;;
 	sshd_pass) cat "$t/sshd-pass" 2>/dev/null || echo 1 ;;   # Allow Password Login (a test turns it off)
+	cfg_alias) echo 'Living "room"' ;;   # the router's AiMesh location
 	productid) echo RT-AX86U ;; buildno) echo 388.13 ;; extendno) echo 0 ;; firmver) echo 3.0.0.4 ;;
 	wl0_ifname) echo eth6 ;; wl1_ifname) echo eth7 ;; wl0_nband) echo 2 ;; wl1_nband) echo 1 ;;
 	wl0_vifs) echo wl0.1 ;; wl0_ssid|wl1_ssid) echo 'Home "net"' ;; wl0.1_ssid) echo 'Guest <net>' ;; lan_netmask) echo 255.255.255.0 ;;
@@ -391,7 +392,7 @@ assert n['mac'] == '02:10:00:00:00:80' and n['ip'] == '192.168.50.10' and n['mod
 assert n['sta'].split() == ['02:10:00:00:00:81', '02:10:00:00:00:84'], n['sta']
 assert n['state'] == 'nokey' and n['c'] == [], n
 assert '00:00:5E:00:53:FC' in s['own']
-assert s['router']['model'] == 'RT-AX86U' and s['router']['fw'] == '3004.388.13_0', s['router']
+assert s['router']['model'] == 'RT-AX86U' and s['router']['fw'] == '3004.388.13_0' and s['router']['alias'] == 'Living "room"', s['router']
 assert s['plab'] == {'eth4': '1', 'eth3': '2', 'eth2': '3', 'eth1': '4', 'eth5': '5'}, s['plab']   # the firmware's own numbers
 assert s['nets'] == [['eth6', 'Home "net"', 1], ['wl0.1', 'Guest <net>', 0], ['eth7', 'Home "net"', 1]], s['nets']
 EOF
