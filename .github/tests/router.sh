@@ -955,6 +955,33 @@ lock_holder; runi startup > /dev/null 2>&1
 kill -0 $holder 2>/dev/null && { bad "stopping Arteria (an update) left something holding the sampler's lock"; kill $holder; } \
 	|| ok "stopping Arteria (an update or uninstall) ends whatever holds the sampler's lock"
 wait $holder 2>/dev/null || true
+# A sampler that runs but writes no samples (stuck on a program that never ends; here the port map, given all the time in
+# the world): doctor says so and its fix ends it; the page's next request ends it too and starts a new one, which samples
+frozen_sampler() {
+	touch "$t/rc-hang"; rm -f "$W/live.htm" "$R/tmp/arteria/port_status.slow"
+	AR_PS_WAIT=600 runi service_event start arteria; waitfor 6 running_sampler; sleep 1
+}
+frozen_sampler
+AR_FROZEN=1 AR_DR_WAIT=3 runi doctor > "$t/doc.out" 2>&1 || true
+if running_sampler && hung && grep -q "\[FIX \] running, but no sample written for [0-9]* s: it's stuck waiting on a program that doesn't end (.*sleep" "$t/doc.out" && grep -q "not tested: the sampler is stuck" "$t/doc.out"; then
+	AR_FROZEN=1 AR_DR_WAIT=3 runi doctor fix > "$t/doc.out" 2>&1 || true
+	if ! running_sampler && ! hung && grep -q "\[DONE\] running, but no sample written" "$t/doc.out"; then ok "doctor: a sampler stuck on a program that never ends is found, and its fix ends it, the program too"
+	else bad "doctor fix, a stuck sampler (running: $(running_sampler && echo yes || echo no), hung: $(hung && echo yes || echo no)):"; cat "$t/doc.out"; fi
+else bad "doctor, a stuck sampler:"; cat "$t/doc.out"; fi
+frozen_sampler; rm -f "$t/rc-hang"; : > "$t/syslog"; old=$(cat "$R/tmp/arteria/sampler.pid" 2>/dev/null)
+AR_FROZEN=1 AR_PS_WAIT=1 runi service_event start arteria
+waitfor 12 seq_at_least 2
+if seq_at_least 2 && ! hung && ! kill -0 "$old" 2>/dev/null && grep -q "the sampler has written no sample for [0-9]* s, waiting on: .*sleep.*Ending it and what it started" "$t/syslog"; then
+	ok "a sampler stuck on a program that never ends: the page's next request ends it and what it started, and a new one samples"
+else bad "a stuck sampler, the page's request (hung: $(hung && echo yes || echo no)):"; cat "$t/syslog"; fi
+runi service_event start arteriastop; waitfor 6 sampler_gone; waitfor 6 no_session
+pkill -f "sleep 601" 2>/dev/null || true; rm -f "$R/tmp/arteria/port_status.slow"
+# A sampler that does sample is never taken for a stuck one
+: > "$t/syslog"; runi service_event start arteria; waitfor 8 seq_at_least 2; sleep 2
+AR_FROZEN=5 runi service_event start arteria; sleep 1
+if running_sampler && ! grep -q "has written no sample" "$t/syslog"; then ok "a sampler that samples is never taken for a stuck one"
+else bad "a sampler that samples was taken for a stuck one:"; cat "$t/syslog"; fi
+runi service_event start arteriastop; waitfor 6 sampler_gone; waitfor 6 no_session
 rm -rf "$R/tmp/arteria" "$W" "$R/tmp/menuTree.js" "$R/jffs/addons/arteria/webui_page" "$R"/www/user/user*
 
 # /tmp/arteria planted as a link by someone else: Arteria won't use it, so nothing runs or is written through it
