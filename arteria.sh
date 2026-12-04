@@ -816,6 +816,32 @@ hb_fresh() {
 	[ $(( $(now) - hb )) -le "$IDLE_STOP" ]
 }
 sampler_running() { pid_ours "$(cat "$TMPD/sampler.pid" 2>/dev/null)" "$NAME.sh sampler"; }
+# A sampler that runs but hasn't written a sample for a minute (or since it started) is stuck: waiting on a program that
+# never ends, as the firmware's port map did on some routers. It writes one at least every 10 s plus a round, and pauses
+# itself when rounds get slow, so a minute is far past that. The page's next request, and doctor fix, end it and all it
+# started (stop_all); the request then starts a new one. -> SF_AGE, seconds since its last sample
+sampler_frozen() {
+	sampler_running || return 1
+	sf_t=$(date -r "$(web_dir)/live.htm" +%s 2>/dev/null) || sf_t=0
+	sf_s=$(date -r "$TMPD/sampler.pid" +%s 2>/dev/null) || sf_s=0
+	[ "$sf_s" -gt "$sf_t" ] && sf_t=$sf_s
+	SF_AGE=$(( $(now) - sf_t ))
+	[ "$SF_AGE" -ge "${AR_FROZEN:-60}" ]   # AR_FROZEN: test hook only
+}
+# What a process started, and what those started: "pid name leaf" lines from /proc/*/stat ("pid (name) state ppid ..."; a
+# name can hold spaces and brackets, so it ends at the last ')'). leaf: it started nothing itself, so it's what the rest waits on
+proc_tree() {   # pid
+	for pt_f in /proc/[0-9]*/stat; do cat "$pt_f" 2>/dev/null; echo; done | awk -v root="$1" '
+		{ i = index($0, "("); j = 0; for (k = length($0); k > i; k--) if (substr($0, k, 1) == ")") { j = k; break } }
+		i > 2 && j { p = substr($0, 1, i - 2); split(substr($0, j + 2), r, " "); par[p] = r[2]; nm[p] = substr($0, i + 1, j - i - 1) }
+		END {
+			in_[root] = 1; n = 1
+			while (n) { n = 0; for (p in par) if (!(p in in_) && (par[p] in in_)) { in_[p] = 1; n = 1 } }
+			for (p in in_) if (par[p] in in_) up[par[p]] = 1
+			for (p in in_) if (p != root) print p, nm[p], ((p in up) ? "" : "leaf")
+		}'
+}
+sampler_waits() { proc_tree "$1" | awk '$3 == "leaf" && !s[$2]++ { printf "%s%s", (n++ ? ", " : ""), $2 }' | tr -cd '\040-\176' | cut -c1-80; }   # pid
 
 sampler() {
 	tmpd; web_init
@@ -886,7 +912,12 @@ service_event() {   # action service
 	[ "$1" = "start" ] || return 0
 	case "$2" in
 		"$NAME")
-			tmpd; touch "$TMPD/heartbeat"
+			tmpd
+			if sampler_frozen; then   # before the heartbeat: stop_all takes it away
+				log "the sampler has written no sample for $SF_AGE s, waiting on: $(sampler_waits "$(cat "$TMPD/sampler.pid" 2>/dev/null)"). Ending it and what it started, and starting a new one"
+				stop_all
+			fi
+			touch "$TMPD/heartbeat"
 			# the sampler's own errors are kept (doctor shows them): it is started with nowhere else to say anything
 			# a lock left held by what a sampler that's gone left running: ended first, or this sampler would give up at once
 			sampler_running || paused_recently || {
@@ -916,10 +947,12 @@ service_event() {   # action service
 
 stop_all() {   # sampler and node sessions, e.g. before an update or uninstall
 	p=$(cat "$TMPD/sampler.pid" 2>/dev/null)
-	pid_ours "$p" "$NAME.sh sampler" && kill "$p" 2>/dev/null
+	# with all it started: a sampler waiting on a program that never ends only stops when that program does, and a program
+	# started without the lock (the port map) isn't among what holds it
+	pid_ours "$p" "$NAME.sh sampler" && kill "$p" $(proc_tree "$p" | awk '{ printf " %s", $1 }') 2>/dev/null
 	node_stop_all
 	rm -f "$TMPD/sampler.pid" "$TMPD/heartbeat"
-	lock_clear   # a sampler waiting on a program that never ends only stops when that program does: both go
+	lock_clear
 }
 
 # The sampler's lock. Only something Arteria started has it open (it's in Arteria's own folder): a sampler, or what a
@@ -1866,6 +1899,7 @@ dr_hb_since() { h=$(date -r "$TMPD/heartbeat" +%s 2>/dev/null) && [ "$h" -ge "$D
 dr_sampled() { f="$(web_dir)/live.htm"; m=$(date -r "$f" +%s 2>/dev/null) && [ "$m" -ge "$DR_T0" ] && grep -q '"seq":[1-9]\|"paused":' "$f"; }
 dr_stopped() { ! sampler_running; }
 dr_request() {
+	if sampler_frozen; then dr_info "not tested: the sampler is stuck (see Sampling), the page's next request ends it"; return 0; fi
 	if sampler_running; then dr_ok "a page is open and sampling runs: its requests reach Arteria"; return 0; fi
 	if paused_recently; then dr_info "Arteria paused itself in the last 2 minutes ('$SCRIPT status' says why): run doctor again after that to test the page's requests"; return 0; fi
 	if ! have service; then dr_info "this firmware has no 'service' command, so the page's requests can't be tested from here"; return 0; fi
@@ -1949,7 +1983,11 @@ doctor() {   # [fix]
 	else dr_info "none yet: they appear when the page is opened"; fi
 	say ""
 	say "Sampling"
-	if sampler_running; then dr_info "running (a page is open)"
+	if sampler_frozen; then   # runs, but writes no samples: the page shows 'Connecting…'
+		sw=$(sampler_waits "$(cat "$TMPD/sampler.pid" 2>/dev/null)")
+		[ "$DR_FX" = 1 ] && stop_all
+		dr_fix "running, but no sample written for $SF_AGE s: it's stuck waiting on a program that doesn't end ($sw)"
+	elif sampler_running; then dr_info "running (a page is open)"
 	else
 		n=0; ps=""
 		for q in /proc/[0-9]*; do   # a page's node session (its own -K 10 -I 30 ... and the node script) with no page open
