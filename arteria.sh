@@ -339,17 +339,20 @@ ssh_port() { p=$(nvram get sshd_port); case "$p" in ''|*[!0-9]*) p=22 ;; esac; p
 ssh_user() { if [ -n "$NODE_USER" ]; then printf '%s' "$NODE_USER"; else u=$(nvram get http_username); printf '%s' "${u:-admin}"; fi; }
 
 # One line per Wi-Fi client: "S ifname band MAC tx-bytes rx-bytes rssi tx-kbps rx-kbps connected-s idle-s
-# standard streams width". The input is "@ ifname band MAC" followed by that client's `wl sta_info`. tx is
+# standard streams width own-address". The input is "@ ifname band MAC" followed by that client's `wl sta_info`. tx is
 # what the access point sent to the client (its download), rx what it received (its upload). The standard
 # comes from the client's capability flags (EHT_CAP = Wi-Fi 7, HE_CAP = 6, VHT_CAP = 5, N_CAP = 4), streams
 # and width from its last data rates ("he mcs 11 Nss 2 ... bw80") or "link bandwidth = 80 MHZ"; drivers
-# that print none of these leave "-". The same program runs on the nodes, so it must not contain single quotes.
-STA_AWK='function out() { if (m != "") print "S", x, b, m, tx, rx, r, tr, rr, cn, id, cap, ss, bw }
-$1 == "@" { out(); x = $2; b = $3; m = $4; tx = "-"; rx = "-"; r = "-"; tr = "-"; rr = "-"; cn = "-"; id = "-"; cap = "-"; ss = "-"; bw = "-"; next }
+# that print none of these leave "-". own-address: a Wi-Fi 7 multi-link device is listed under an address it uses on the
+# radio alone, and its driver says whose it is ("MLO: peer mld address : <its own MAC>").
+# The same program runs on the nodes, so it must not contain single quotes.
+STA_AWK='function out() { if (m != "") print "S", x, b, m, tx, rx, r, tr, rr, cn, id, cap, ss, bw, ml }
+$1 == "@" { out(); x = $2; b = $3; m = $4; tx = "-"; rx = "-"; r = "-"; tr = "-"; rr = "-"; cn = "-"; id = "-"; cap = "-"; ss = "-"; bw = "-"; ml = "-"; next }
 /^[ \t]*flags 0x/ { if ($0 ~ /EHT_CAP/) cap = "be"; else if ($0 ~ /HE_CAP/) cap = "ax"; else if ($0 ~ /VHT_CAP/) cap = "ac"; else if ($0 ~ /N_CAP/) cap = "n"; next }
 /Nss [0-9]/ { for (i = 1; i < NF; i++) if ($i == "Nss" && $(i + 1) + 0 > ss + 0) ss = $(i + 1) + 0 }
 / bw[0-9]+/ { if (match($0, / bw[0-9]+/)) bw = substr($0, RSTART + 3, RLENGTH - 3) }
 /link bandwidth = [0-9]/ { bw = $4; next }
+/peer mld addr/ { if (length($NF) == 17 && $NF ~ /^[0-9A-Fa-f:]+$/) ml = $NF; next }
 /tx total bytes:/ { tx = $NF; next }
 /rx data bytes:/ { rx = $NF; next }
 /^smoothed rssi:/ { r = $NF; next }
@@ -359,13 +362,15 @@ $1 == "@" { out(); x = $2; b = $3; m = $4; tx = "-"; rx = "-"; r = "-"; tr = "-"
 /^[ \t]*idle / { id = $2; next }
 END { out() }'
 
-# "S ..." lines -> JSON rows: ["ifname","band","MAC","tx","rx",rssi,txMbps,rxMbps,connected,idle,standard,streams,width].
+# "S ..." lines -> JSON rows: ["ifname","band","MAC","tx","rx",rssi,txMbps,rxMbps,connected,idle,standard,streams,width],
+# and the device's own MAC as one more field when the driver names it (a multi-link device).
 # Byte counters stay strings: shell arithmetic is 32-bit, and awk would print big numbers as 9.5e+09.
 ROWS_AWK='function q(s) { return (s ~ /^[0-9]+$/) ? "\"" s "\"" : "null" }
 function n(s) { return (s ~ /^-?[0-9]+$/) ? s : "null" }
 function k(s) { return (s ~ /^[0-9]+$/) ? int(s / 1000) : "null" }
 function cp(v) { return (v ~ /^(n|ac|ax|be)$/) ? "\"" v "\"" : "null" }
-function row() { return "[\"" $2 "\",\"" $3 "\",\"" toupper($4) "\"," q($5) "," q($6) "," n($7) "," k($8) "," k($9) "," n($10) "," n($11) "," cp($12) "," n($13) "," n($14) "]" }'
+function ml(v) { return (length(v) == 17 && v ~ /^[0-9A-Fa-f:]+$/ && v !~ /^[0:]+$/) ? ",\"" toupper(v) "\"" : "" }
+function row() { return "[\"" $2 "\",\"" $3 "\",\"" toupper($4) "\"," q($5) "," q($6) "," n($7) "," k($8) "," k($9) "," n($10) "," n($11) "," cp($12) "," n($13) "," n($14) ml($15) "]" }'
 
 sta_lines() {   # the router's own Wi-Fi clients (incl. the nodes' backhaul stations)
 	for p in $RADIOS; do
