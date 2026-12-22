@@ -936,9 +936,11 @@ function linkWeak(x) {
 function zeroRate() { return { dn: 0, up: 0, sdn: 0, sup: 0, ok: false }; }   /* a rate that hasn't been measured yet */
 /* A Wi-Fi 7 device on a Wi-Fi 7 router can join as a multi-link device (MLD), even over one link. The radio then lists the address it
    uses on that link, made from its own: the same middle four parts, the first with its "private" bit set, the last one changed
-   (7E:…:1D:24 for 7C:…:1D:A2). Everything else, DHCP and the router's client list included, has its own address, the MLD address.
+   (7E:…:1D:24 for 7C:…:1D:A2), or a random one (iPhones). Everything else, DHCP and the router's client list included, has its own
+   address, the MLD address. The driver names it where it can (mldRow), which needs no guess. Where it doesn't:
    A radio's private address that nothing else knows, with exactly one known address made like that: it's that device. Never one
    that is on a radio as itself, or on a cable (not: buildNet's): copying a known device's address, a station could hide as it. */
+function mldRow(r) { return isMac(r[13]) ? r[13] : ''; }   /* the device's own address, as the driver gives it for a multi-link device */
 function mldKey(m) { return ('0' + (parseInt(m.slice(0, 2), 16) & 0xfd).toString(16)).slice(-2).toUpperCase() + m.slice(2, 14); }
 function mldOf(m, not) {
 	var N = A.names;
@@ -1055,19 +1057,19 @@ function buildNet(d) {
 		node.sta.forEach(function (m) { bh[m] = node; });
 		net.nodes.push(node);
 	});
-	/* Only a Wi-Fi 7 row's address can be a link address (mldOf), and it isn't taken for: a station on a radio as itself, a node or
-	   its backhaul station, or a device on a cable (a node's port, a router port), where the device's own address was learned.
+	/* A row whose own address the driver names (mldRow) is that device. Else, only a Wi-Fi 7 row's address can be a link address
+	   (mldOf), and it isn't taken for: a station on a radio as itself, a node or its backhaul station, or a device on a cable (a node's port, a router port), where the device's own address was learned.
 	   A port with a node behind it is the exception for a node's own Wi-Fi devices, whose own addresses are learned there too:
 	   on a router port, or on a node's port another node is behind (a node wired behind a node). A station on the router's own
 	   radios has its own address learned on those radios, never on a port: there, every port's addresses count. */
 	var notMld = Object.create(null), notMldR = Object.create(null), viaNode = Object.create(null);
 	var isNodeAddr = function (m, but) { return net.nodes.some(function (o) { return o !== but && (m === o.mac || o.sta.indexOf(m) >= 0); }); };
-	var link7 = function (r, lk, router) { return r[10] === 'be' ? mldOf(lk, router ? notMldR : notMld) : lk; };
-	(d.sta || []).forEach(function (r) { notMld[r[2]] = 1; });
+	var link7 = function (r, lk, router) { return mldRow(r) || (r[10] === 'be' ? mldOf(lk, router ? notMldR : notMld) : lk); };
+	(d.sta || []).forEach(function (r) { notMld[r[2]] = 1; notMld[mldRow(r) || r[2]] = 1; });
 	net.nodes.forEach(function (n) {
 		var toNode = {};
 		notMld[n.mac] = 1; n.sta.forEach(function (m) { notMld[m] = 1; });
-		n.rows.forEach(function (r) { notMld[r[2]] = 1; });
+		n.rows.forEach(function (r) { notMld[r[2]] = 1; notMld[mldRow(r) || r[2]] = 1; });
 		n.pmacs.forEach(function (pm) { if (isNodeAddr(pm[1], n)) toNode[pm[0]] = 1; });
 		n.pmacs.forEach(function (pm) { if (!toNode[pm[0]]) notMld[pm[1]] = 1; });
 	});
@@ -1078,8 +1080,8 @@ function buildNet(d) {
 	/* the router's own Wi-Fi clients, and the nodes' backhaul stations */
 	var seen = {};
 	(d.sta || []).forEach(function (r) {
-		var mac = r[2], lk = mac;
-		if (bh[mac]) { bh[mac].bhRows.push({ r: r, s: measure('b:' + mac, t, r[3], r[4]) }); return; }
+		var lk = r[2], mac = mldRow(r) || lk;   /* (a node's backhaul can be multi-link too) */
+		if (bh[mac]) { bh[mac].bhRows.push({ r: r, s: measure('b:' + lk, t, r[3], r[4]) }); return; }
 		if (own[mac]) return;
 		mac = link7(r, lk, true);   /* a Wi-Fi 7 device's link address: the device's own address (its counters stay the link's) */
 		var s = measure('r:' + lk, t, r[3], r[4]);
@@ -1135,7 +1137,7 @@ function buildNet(d) {
 		}
 		if (node.state === 'ok') {
 			node.rows.forEach(function (r) {
-				var mac = r[2], lk = mac;
+				var lk = r[2], mac = mldRow(r) || lk;
 				if (own[mac] || bh[mac] || mac === node.mac) return;
 				mac = link7(r, lk);
 				var s = measure('n:' + node.mac + ':' + lk, nt, r[3], r[4]);
@@ -1176,7 +1178,7 @@ function buildNet(d) {
 			if (b) behind(b, measure('nd:' + a.mac + ':' + r[0], nt, r[4], r[3]), true, null);
 		});
 		a.rows.forEach(function (r) {
-			var b = bh[r[2]];
+			var b = bh[mldRow(r) || r[2]];
 			if (b && b !== a) behind(b, measure('nb:' + a.mac + ':' + r[2], nt, r[3], r[4]), false, r);
 		});
 		if (any) a.bh = { dn: Math.max(0, a.bh.dn - out.dn), up: Math.max(0, a.bh.up - out.up), sdn: Math.max(0, a.bh.sdn - out.sdn), sup: Math.max(0, a.bh.sup - out.sup), ok: a.bh.ok };

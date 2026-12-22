@@ -99,6 +99,8 @@ case "\$1" in
 		awk -v i="\$ifc" -v m="\$2" -v now="\$(date +%s)" '\$1 == i && \$2 == m {
 			printf "[VER 8] STA %s:\n\t aid:3\n\t idle 2 seconds\n\t in network 4100 seconds\n", m
 			printf "\t tx total pkts: 1\n\t tx total bytes: %.0f\n\t rx data pkts: 1\n\t rx data bytes: %.0f\n", 9000000000 + \$3 * (now % 100000), 1000000000 + \$4 * (now % 100000)
+			# Wi-Fi 7 multi-link devices, as an RT-BE96U prints them: the driver gives their own address
+			if (m ~ /:(03|12)\$/) printf "\t MLO: peer mld address : 3c:00:5e:00:53:%s \n\t MLO: tx nrate:\n\t link_id[0]: eht mcs 11 Nss 2 Tx Exp 0 bw160 ldpc 2xLTF GI 0.8us auto\n\t link_id[2]: auto\n", substr(m, 16)
 			printf "\t rate of last tx pkt: 864000 kbps - 1000 kbps\n\t rate of last rx pkt: 650000 kbps\nsmoothed rssi: -58\n"
 			if (m !~ /:13\$/) printf "\t flags 0x1e13b: WME N_CAP VHT_CAP HE_CAP AMPDU AMSDU\n\t OMI 0x0000: 20Mhz rx=1ss tx=1ss\n\t tx nrate\n\t he mcs 11 Nss 2 Tx Exp 0 bw80 ldpc 2xLTF GI 0.8us auto\n\t rx nrate\n\t he mcs 9 Nss 1 Tx Exp 0 bw80 ldpc\n\t link bandwidth = 80 MHZ\n" }' "$F/assoc" ;;
 	*) exit 1 ;;
@@ -385,6 +387,7 @@ assert len(sta) == 6, sta
 r = sta['02:CC:00:00:00:03']
 assert r[0] == 'eth7' and r[1] == '5' and r[5] == -58 and r[6] == 864 and r[7] == 650 and r[8] == 4100 and r[9] == 2, r
 assert r[3].isdigit() and int(r[3]) > 9000000000, r   # big counters stay exact strings
+assert r[13:] == ['3C:00:5E:00:53:03'] and all(len(x) == 13 for m, x in sta.items() if m != r[2]), sta   # a multi-link device's own address, as its driver gives it
 links = {l[0]: l for l in s['links']}
 assert links['eth5'] == ['eth5', 1, 2500] and links['eth1'] == ['eth1', 0, -1] and links['eth0'][2] == 1000, links
 assert s['macs'] == [['eth5', '02:CC:00:00:00:09'], ['eth3', '02:CC:00:00:00:52']], s['macs']   # Guest Network Pro's br52 too, each address once
@@ -570,6 +573,7 @@ assert n['state'] == 'ok', n
 c = {r[2]: r for r in n['c']}
 assert set(c) >= {'02:CC:00:00:00:11', '02:CC:00:00:00:12', '02:CC:00:00:00:13'}, c
 assert c['02:CC:00:00:00:12'][0] == 'wl1.1' and c['02:CC:00:00:00:12'][1] == '5', c
+assert c['02:CC:00:00:00:12'][13:] == ['3C:00:5E:00:53:12'] and len(c['02:CC:00:00:00:13']) == 13, c   # a multi-link device's own address, on a node too
 assert n['u'] == [['eth2', '7340032', '1048576']], n['u']   # its uplink's own counters, read in the same round
 w = {r[0]: r for r in n['w']}   # its wired ports: its LAN port, with its counters; its WAN port, down (a Wi-Fi backhaul)
 assert w['eth3'] == ['eth3', 1, 1000, '524288', '3145728'] and w['eth0'][1] == 0 and set(w) == {'eth0', 'eth3', 'eth4'}, n['w']
@@ -636,7 +640,8 @@ while [ $i -lt 40 ]; do
 	printf 'S eth1;reboot 5 02:CC:00:00:00:41 1 2 -50 100 100 10 0 ax 2 80\n'
 	printf 'S wl1.1 5 "><img/src=x> 1 2 -50 100 100 10 0 ax 2 80\n'
 	printf 'S wl1.1 5 02:CC:00:00:00:42 1e999 "x" -50<b> 100 100 10 0 ax 2 80\n'
-	printf 'S wl1.1 5 02:CC:00:00:00:43 1000 2000 -50 100 100 10 0 ax 2 80\n'
+	printf 'S wl1.1 5 02:CC:00:00:00:43 1000 2000 -50 100 100 10 0 ax 2 80 "],<b>:aa:bb:cc:d\n'
+	printf 'S wl1.1 5 02:CC:00:00:00:44 1000 2000 -50 100 100 10 0 be 2 160 00:00:00:00:00:00\n'
 	printf '#E\n'
 	echo 'junk on stderr <script>' >&2
 	[ $i -eq 1 ] && head -c 3000000 /dev/zero | tr '\0' 'x'
@@ -651,7 +656,7 @@ if python3 - "$W/live.htm" <<'EOF' && [ "$big" = 0 ] && ! grep -q '<' "$W/live.h
 import json, sys
 s = json.load(open(sys.argv[1]))
 c = s['nodes'][0]['c']
-assert [r[2] for r in c] == ['02:CC:00:00:00:42', '02:CC:00:00:00:43'], c   # a bad interface or MAC: the row is dropped
+assert [r[2] for r in c] == ['02:CC:00:00:00:42', '02:CC:00:00:00:43', '02:CC:00:00:00:44'] and all(len(r) == 13 for r in c), c   # a bad interface or MAC: the row is dropped; a bad own address: that field is
 assert c[0][3:6] == [None, None, None] and c[1][3:6] == ['1000', '2000', -50], c   # a bad number: that field is null
 EOF
 else bad "hostile node ($big big files):"; ls -l "$R"/tmp/arteria/; python3 -c "import json,sys; print(json.load(open(sys.argv[1]))[\"nodes\"])" "$W/live.htm"; cat "$R"/tmp/arteria/node.*.last; fi

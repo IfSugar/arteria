@@ -976,6 +976,26 @@ ok(!rlbad.length, 'Renaming rewrites only that device\'s entry in the router\'s 
 	const pc = n.byId[PC];
 	ok(pc && pc.link === 'wired' && pc.port === 'eth1' && n.byId[LP] && n.byId[LP].link === 'wifi',
 		'a Wi-Fi 7 station on the router isn\'t taken for a PC on a port a node is behind too: the PC stays on its port', JSON.stringify(n.devs.map(d => d.id + '/' + d.link + '/' + (d.port || ''))));
+	// iPhones use a random link address, nothing like their own: the driver names the device (a row's last field), so each phone is
+	// itself, with its name, also one nothing has a name for, on the router and on a node; the link address stays in its details
+	const I1 = '3C:00:5E:00:53:A2', I2 = '34:00:5E:00:53:AE', R1 = '06:40:00:5E:53:F4', R2 = '06:BC:00:5E:53:52';
+	A.names = AR.parseNames({ leases: '1794400000 ' + I1.toLowerCase() + ' 192.168.50.81 Phone-one *' });
+	const own = (l, m, k, mbit) => row('wl2.1', '6', l, k, mbit).concat([m]);
+	const ip = k => AR.buildNet(smp({ up: (11500 + 2 * k).toFixed(1), sta: [own(R1, I1, k, 80), own(R2, I2, k, 8)] }));
+	ip(0); n = ip(1);
+	const p1 = n.byId[I1], p2 = n.byId[I2];
+	ok(p1 && p1.name === 'Phone-one' && p1.lmac === R1 && Math.round(p1.sdn) === 40 && p2 && p2.lmac === R2 && !n.byId[R1] && !n.byId[R2] && n.devs.filter(d => d.link === 'wifi').length === 2
+		&& (T.detailsFor(n, p1).filter(c => c[0] === 'Wi-Fi')[0] || [])[2].indexOf(R1) >= 0,
+		'a multi-link device with a random link address is the device its driver names', JSON.stringify(n.devs.map(d => [d.id, d.name, d.lmac, d.sdn])));
+	n = AR.buildNet(smp({ up: '11510.0', nodes: [{ mac: ND, ip: '192.168.50.33', model: 'BT10', alias: 'Study', sta: '', state: 'ok', up: '7100.0', c: [own(R1, I1, 0, 1)] }] }));
+	ok(n.byId[I1] && n.byId[I1].node && n.byId[I1].name === 'Phone-one' && !n.byId[R1], 'the same on a node', JSON.stringify(n.devs.map(d => d.id)));
+	// a station whose link address looks made from that phone's isn't taken for it: the phone is on the radio, as its driver says
+	const FK = '3E:00:5E:00:53:11';
+	n = AR.buildNet(smp({ up: '11520.0', sta: [own(R1, I1, 0, 1), row('wl2.1', '6', FK, 0, 1)] }));
+	ok(n.byId[I1] && (n.byId[I1].links || 1) === 1 && n.byId[FK], 'another station isn\'t taken for a phone its driver has named', JSON.stringify(n.devs.map(d => d.id + '/' + (d.links || 1))));
+	// a node's own backhaul can be multi-link: its link is the node's, not a device
+	n = AR.buildNet(smp({ up: '11530.0', sta: [own(R1, NAbh, 0, 1)], nodes: [{ mac: NA, ip: '192.168.50.12', model: 'BT10', alias: 'Loft', sta: NAbh, state: 'ok', up: '7200.0', c: [] }] }));
+	ok(n.nodes[0].online && n.nodes[0].bhRows.length === 1 && !n.devs.length, 'a node\'s multi-link backhaul is the node\'s', JSON.stringify(n.devs.map(d => d.id)));
 	A.names = AR.parseNames({});
 }
 
