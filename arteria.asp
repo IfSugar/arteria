@@ -886,8 +886,8 @@ function detailsFor(net, dv) {
 		['Host name', (l && l.host && l.host !== '*' ? l.host : '') || (m && m.name) || '—'],
 		['Maker', (m && m.vendor) || (priv ? 'Hidden' : '—'), priv && !(m && m.vendor) ? 'A private address hides the maker.' : ''],
 		['System', osOf(m)],
-		wifi ? ['Wi-Fi', wifiTxt + (dv.links > 1 ? ' · ' + dv.links + ' links' : ''), (WIFI_STD[dv.std] || 'Wi-Fi') + (dv.nss ? ', ' + dv.nss + ' spatial streams' : '') + (dv.bw ? ', ' + dv.bw + ' MHz channel' : '')
-			+ (dv.lmac ? '. A multi-link device: the radio lists it as ' + dv.lmac + (dv.links > 1 ? ' and more, one address a link' : ', its address on that link') + '.' : '')] : ['Port', (dv.portLabel || '—') + (dv.speed ? ' · ' + speedTxt(dv.speed) : '')],
+		wifi ? ['Wi-Fi', wifiTxt, (WIFI_STD[dv.std] || 'Wi-Fi') + (dv.nss ? ', ' + dv.nss + ' spatial streams' : '') + (dv.bw ? ', ' + dv.bw + ' MHz channel' : '')
+			+ (dv.lmac ? '. A multi-link device' + (dv.links > 1 ? ' on ' + dv.links + ' links' : '') + ': the radio lists it as ' + dv.lmac + (dv.links > 1 ? ' and more, one address a link' : ', its address on that link') + '.' : '')] : ['Port', (dv.portLabel || '—') + (dv.speed ? ' · ' + speedTxt(dv.speed) : '')],
 		['Shown as', kl, kl + (why ? ': recognised by ' + why : '')],
 		wifi ? ['Link ↓ / ↑ Mb/s', (dv.phy || '—') + ' / ' + (dv.phyUp || '—'), 'Link rate: ' + (dv.phy || '—') + ' Mb/s down, ' + (dv.phyUp || '—') + ' Mb/s up'] : (dv.sw ? ['Behind', dv.sw.name + ' · ' + devsTxt(dv.sw.count), dv.sw.count > 1 ? 'One of the ' + dv.sw.count + ' devices behind ' + dv.sw.name : 'The only device behind ' + dv.sw.name] : ['Devices on it', String(dv.count || 1)]),
 		wifi ? ['Connected', ago(dv.conn), 'Connected for ' + ago(dv.conn) + (dv.idle > 0 ? ', idle for ' + ago(dv.idle) : '') + (dv.node ? ' (restarts when it roams between the router and a node)' : '')] : ['Connected', '—'],
@@ -955,11 +955,16 @@ function mldOf(m, not) {
 	var c = (N.mld[mldKey(m)] || []).filter(function (x, i, a) { return x !== m && a.indexOf(x) === i; });
 	return c.length === 1 && !(not && not[c[0]]) ? c[0] : m;
 }
-/* two links of one multi-link device (on two bands): one device, the links' traffic together, shown with its busier link */
+/* Two links of one multi-link device (on two bands): one device, the links' traffic together, its bands listed. It is shown with
+   its link on the highest band: with its busiest one it went from band to band in Flow as its traffic did. Only the link rate is
+   the busiest link's, over 1 Mb/s: an idle link's last packets (control frames, sent slowly) say nothing. */
 function bothLinks(o, x) {
-	var keep = x.s.sdn + x.s.sup > o.s.sdn + o.s.sup ? x : o;
+	var vo = o.top === undefined ? o.s.sdn + o.s.sup : o.top, vx = x.s.sdn + x.s.sup, keep = +x.band > +o.band ? x : o;
+	var fast = Math.max(vo, vx) > 1 ? (vx > vo ? x : o) : keep, phy = [fast.phy, fast.phyUp];
 	keep.s = { dn: o.s.dn + x.s.dn, up: o.s.up + x.s.up, sdn: o.s.sdn + x.s.sdn, sup: o.s.sup + x.s.sup, ok: o.s.ok || x.s.ok };
-	keep.links = (o.links || 1) + 1;
+	keep.bands = (o.bands || [o.band]).concat(x.band).filter(function (b, i, a) { return a.indexOf(b) === i; }).sort(function (a, b) { return b - a; });
+	keep.links = (o.links || 1) + 1; keep.top = Math.max(vo, vx); keep.phy = phy[0]; keep.phyUp = phy[1];
+	keep.lmac = keep.lmac || o.lmac || x.lmac;   /* (one of its links can use the device's own address) */
 	return keep;
 }
 function devsTxt(n) { return n + (n === 1 ? ' device' : ' devices'); }
@@ -975,6 +980,8 @@ function netName(nets, ifn, also) {
 	(nets || []).forEach(function (x) { if (x[0] === ifn) n = x; });
 	return n && n[1] && !main[n[1]] ? String(n[1]) : '';
 }
+/* a Wi-Fi device's band; a multi-link device's (MLO), all it has a link on: "MLO 6+5 GHz" */
+function bandsOf(dv) { return dv.bands && dv.bands.length > 1 ? 'MLO ' + dv.bands.join('+') + ' GHz' : bandName(dv.band); }
 function bandName(b) { return b === '2.4' ? '2.4 GHz' : (b === '6' ? '6 GHz' : (b === '5' ? '5 GHz' : 'Wi-Fi')); }
 /* A port's name as printed on the router: from the firmware's own map when it has one (plab), else by its place in the router's
    list. Ports that share one interface (the RT-AX88U's LAN 5-8) are named by the one that is up, or as a range. */
@@ -1143,7 +1150,7 @@ function buildNet(d) {
 				var s = measure('n:' + node.mac + ':' + lk, nt, r[3], r[4]);
 				var cand = { ap: node.mac, node: node, ifn: r[0], band: r[1], mac: mac, lmac: lk !== mac ? lk : '', rssi: r[5], phy: r[6], phyUp: r[7], conn: r[8], idle: r[9], std: r[10], nss: r[11], bw: r[12], s: s, st: 'ok' };
 				var o = seen[mac];   /* roaming: the newer association wins; another link of the same device on this node: one device */
-				if (o && o.ap === node.mac && o.lmac && cand.lmac) seen[mac] = bothLinks(o, cand);
+				if (o && o.ap === node.mac && (o.lmac || cand.lmac)) seen[mac] = bothLinks(o, cand);
 				else if (!o || (+cand.conn < +o.conn)) seen[mac] = cand;
 			});
 		} else if (A.names && A.names.cl[node.mac]) {   /* not readable: list its clients without numbers */
@@ -1288,7 +1295,7 @@ function buildNet(d) {
 		var x = seen[mac];
 		net.devs.push({ id: mac, mac: mac, link: 'wifi', ap: x.ap, node: x.node || null, ifn: x.ifn, band: x.band,
 			net: x.ap === 'router' ? netName(d.nets, x.ifn) : (x.node && x.ifn ? netName(x.node.nets, x.ifn, d.nets) : ''),
-			rssi: x.rssi, phy: x.phy, phyUp: x.phyUp, conn: x.conn, idle: x.idle, std: x.std, nss: x.nss, bw: x.bw, s: x.s, st: x.st, lmac: x.lmac || '', links: x.links || 1 });
+			rssi: x.rssi, phy: x.phy, phyUp: x.phyUp, conn: x.conn, idle: x.idle, std: x.std, nss: x.nss, bw: x.bw, s: x.s, st: x.st, lmac: x.lmac || '', links: x.links || 1, bands: x.bands || null });
 	});
 	/* private addresses that took over a named device's host name (section 7): worked out again only when
 	   the names or the set of connected addresses change */
@@ -3917,7 +3924,7 @@ function flowRowInfo(g, r) {
 		x.sub = dv.st === 'off' ? 'Offline' : (dv.st === 'nodata' ? 'Not reported' : linkShort(dv));
 		if (G.big) {   /* wider rows: where it's connected and its address, then signal and link rate in columns */
 			var ip = ipOf(dv), wired = dv.link === 'wired';
-			x.sub = (wired ? dv.portLabel : (dv.node ? dv.node.name : bandName(dv.band))) + (ip ? ' · ' + ip : '') + (dv.net ? ' · ' + dv.net : '') + (dv.st === 'off' ? ' · offline' : '');
+			x.sub = (wired ? dv.portLabel : (dv.node ? dv.node.name : bandsOf(dv))) + (ip ? ' · ' + ip : '') + (dv.net ? ' · ' + dv.net : '') + (dv.st === 'off' ? ' · offline' : '');
 			x.c1 = wired ? (dv.speed ? speedTxt(dv.speed) : '') : dbm(dv.rssi, '');
 			x.c2 = wired ? (dv.behind ? devsTxt(dv.count) : '') : (dv.phy ? dv.phy + ' Mb/s' : '');
 		}
@@ -4081,7 +4088,7 @@ function andList(names) { return names.length > 1 ? names.slice(0, -1).join(', '
 function hubDrawn(id) { return !!(A.layout && A.layout.wired.some(function (x) { return x.hub && x.dev.id === id; })); }
 function linkShort(dv) {
 	if (dv.link === 'wired') return dv.portLabel + (dv.speed ? ' · ' + speedTxt(dv.speed) : '') + (dv.behind ? ' · ' + devsTxt(dv.count) : '');
-	return (dv.node ? dv.node.name : bandName(dv.band)) + (dbm(dv.rssi, '') ? ' · ' + dbm(dv.rssi) : '') + (dv.net ? ' · ' + dv.net : '');
+	return (dv.node ? dv.node.name : bandsOf(dv)) + (dbm(dv.rssi, '') ? ' · ' + dbm(dv.rssi) : '') + (dv.net ? ' · ' + dv.net : '');
 }
 
 /* ---------------------------------------------------------------- the readout card (both views) */
@@ -4133,7 +4140,7 @@ function readoutFor(net) {
 	} else if (id && net.byId[id] && net.byId[id].link) {
 		var dv = net.byId[id];
 		d = { icon: dv.kind, badge: dv.link === 'wired' ? 'Wired' : 'Wi-Fi', name: dv.name,
-			link: dv.link === 'wired' ? 'Wired · ' + dv.portLabel : bandName(dv.band) + ' · on ' + (dv.node ? dv.node.name : rname) + (dv.net ? ' · ' + dv.net : '') + (dv.alias ? ' · matched by host name' : '') };
+			link: dv.link === 'wired' ? 'Wired · ' + dv.portLabel : bandsOf(dv) + ' · on ' + (dv.node ? dv.node.name : rname) + (dv.net ? ' · ' + dv.net : '') + (dv.alias ? ' · matched by host name' : '') };
 		dn = dv.st === 'ok' ? dv.dn : null; up = dv.st === 'ok' ? dv.up : null;
 		sdn = pct(dn, net.total.dn) + '% of all download'; sup = pct(up, net.total.up) + '% of all upload';
 		if (dv.link === 'wired') { k1 = 'Port'; v1 = dv.portLabel; k2 = 'Link rate'; v2 = dv.speed ? dv.speed + ' Mb/s' : '—'; }
