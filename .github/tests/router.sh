@@ -605,6 +605,9 @@ grep -q '<' "$W/live.htm" "$W/names.htm" && bad "a raw '<' reached the page's da
 sessions() { grep -c '^node-script N=[0-9][0-9]' "$t/dbclient.cmds" 2>/dev/null || echo 0; }   # a page's session (a round is N=1)
 [ "$(sessions)" = 1 ] && ok "one SSH session per node" || bad "SSH sessions: $(sessions)"
 grep -q -- "-p 2222 .*admin@192.168.50.10 # arteria node script" "$t/dbclient.args" && ok "the session uses the router's SSH port and admin name, and sends the node script as its command" || { bad "SSH arguments:"; cat "$t/dbclient.args"; }
+# a node's SSH server refuses a longer command than 9000 bytes (Dropbear); the router's own addresses are in it too, 18 bytes each
+nsz=$(wc -c < "$R/tmp/arteria/node.sh" 2>/dev/null || echo 99999); { [ "$nsz" -lt 7000 ] && ! sed 1d "$R/tmp/arteria/node.sh" | grep -q '^[[:space:]]*#\|   # '; } \
+	&& ok "the script sent to a node stays short ($nsz bytes), without its comments" || bad "the node script: $nsz bytes, or comments left in it"
 python3 - "$W/live.htm" <<'EOF' && ok "a node's uplink (its Wi-Fi backhaul to the router) isn't read as one of its devices' interfaces" || fail=1
 import json, sys
 c = json.load(open(sys.argv[1]))['nodes'][0]['c']

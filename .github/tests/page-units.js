@@ -921,8 +921,8 @@ ok(!rlbad.length, 'Renaming rewrites only that device\'s entry in the router\'s 
 		JSON.stringify({ id: ph && ph.id, name: ph && ph.name, lmac: ph && ph.lmac, ids: n.devs.map(d => d.id), sdn: ph && ph.sdn }));
 	ml(2, true); n = ml(3, true); const two = n.byId[M];
 	ok(two && two.links === 2 && n.devs.filter(d => d.link === 'wifi').length === 2 && Math.round(two.sdn) === 60 && two.band === '6'
-		&& / · 2 links$/.test((T.detailsFor(n, two).filter(c => c[0] === 'Wi-Fi')[0] || [])[1]),
-		'a multi-link device on two links: one device, both links\' traffic, shown with its busier one', JSON.stringify({ links: two && two.links, sdn: two && two.sdn, band: two && two.band }));
+		&& / on 2 links: /.test((T.detailsFor(n, two).filter(c => c[0] === 'Wi-Fi')[0] || [])[2]) && two.bands.join() === '6,5',
+		'a multi-link device on two links: one device, both links\' traffic, both bands listed', JSON.stringify({ links: two && two.links, sdn: two && two.sdn, band: two && two.band }));
 	// two known addresses that the link address could be made from: it can't be told which, so it stays itself
 	A.names = AR.parseNames({ leases: '1794400000 ' + M.toLowerCase() + ' 192.168.50.60 Galaxy *|1794400000 7c:00:5e:00:1d:a3 192.168.50.62 Other *' });
 	n = ml(4);
@@ -996,6 +996,22 @@ ok(!rlbad.length, 'Renaming rewrites only that device\'s entry in the router\'s 
 	// a node's own backhaul can be multi-link: its link is the node's, not a device
 	n = AR.buildNet(smp({ up: '11530.0', sta: [own(R1, NAbh, 0, 1)], nodes: [{ mac: NA, ip: '192.168.50.12', model: 'BT10', alias: 'Loft', sta: NAbh, state: 'ok', up: '7200.0', c: [] }] }));
 	ok(n.nodes[0].online && n.nodes[0].bhRows.length === 1 && !n.devs.length, 'a node\'s multi-link backhaul is the node\'s', JSON.stringify(n.devs.map(d => d.id)));
+	// three links, as the router lists them (lowest band first), the traffic moving from 6 to 2.4 GHz: the device stays on 6 GHz
+	// (its row in Flow doesn't jump), its bands listed; the link rate is the link's that carries the traffic
+	A.names = AR.parseNames({ leases: '1794400000 ' + I1.toLowerCase() + ' 192.168.50.81 Phone-one *' });
+	const T1 = '06:40:00:5E:53:01', T2 = '06:40:00:5E:53:02', T3 = I1;   /* one of its links uses its own address */
+	const lk = (ifn, b, l, bytes, phy) => [ifn, b, l, String(1000 + bytes), '1000', b === '6' ? -60 : -40, phy, phy, 100, 1, 'be', 2, 160].concat(l === I1 ? [] : [I1]);
+	const three = (u, k6, k24, node) => { const rows = [lk('wl0.1', '2.4', T1, k24 * B * 80, 287), lk('wl1.1', '5', T3, 0, 6), lk('wl2.1', '6', T2, k6 * B * 80, 2882)];
+		return AR.buildNet(smp(node ? { up: u.toFixed(1), nodes: [{ mac: ND, ip: '192.168.50.33', model: 'BT10', alias: 'Study', sta: '', state: 'ok', up: (u - 4000).toFixed(1), c: rows }] } : { up: u.toFixed(1), sta: rows })); };
+	[false, true].forEach(node => {
+		const u0 = node ? 11700 : 11600, where = node ? ' (on a node)' : '';
+		three(u0, 0, 0, node); n = three(u0 + 2, 1, 0, node); const at6 = n.byId[I1];
+		for (let k = 2; k < 9; k++) n = three(u0 + 2 * k, 1, k - 1, node);
+		const at24 = n.byId[I1];
+		ok(at6 && at24 && n.devs.length === 1 && at6.links === 3 && at6.bands.join() === '6,5,2.4' && at6.band === '6' && at6.phy === 2882 && at24.band === '6' && at24.rssi === -60 && at24.phy === 287 && at24.sdn > 5,
+			'a multi-link device whose traffic moves to another band stays where it is, its bands listed' + where, JSON.stringify([at6, at24].map(d => d && [d.links, d.bands, d.band, d.rssi, d.phy, d.sdn])));
+		if (!node) ok(T.linkShort(at24).indexOf('MLO 6+5+2.4 GHz · -60 dBm') === 0 && T.linkShort({ link: 'wifi', band: '5', rssi: -50 }) === '5 GHz · -50 dBm', 'its label lists its bands; a device on one band says that', T.linkShort(at24));
+	});
 	A.names = AR.parseNames({});
 }
 

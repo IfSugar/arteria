@@ -417,7 +417,8 @@ write_node_script() {   # [rounds] [trace|why]   rounds default: 30 minutes' wor
 	printf '%s\nI=%s\nN=%s\nT=%s\nW=%s\nP=%s\n' "$NODE_MARK" "$INTERVAL" "${1:-$((1800 / INTERVAL))}" "$( [ "$2" = trace ] && echo 1)" "$( [ "$2" = why ] && echo 1)" "$NODE_PROC"
 	printf 'Q=%s\nR=" %s"\n' "$NODE_SYS" "$(own_macs | tr '\n' ' ')"   # R: the router's own addresses, MACs only
 	printf "A='%s'\n" "$STA_AWK"
-	cat <<'EOF'
+	# without its comments and indents: a node's SSH server refuses a command over 9000 bytes (Dropbear's MAX_CMD_LEN)
+	sed -e 's/^	*//' -e '/^#/d' -e 's/   # .*$//' <<'EOF'
 if [ -n "$T" ]; then t() { echo "+ $*" >&2; }; else t() { :; }; fi   # decided once: no "[" run for each command
 [ -z "$T" ] || { t busybox; v=$(busybox 2>&1 | head -n 1); t "shell: $0, /bin/sh is $(readlink /bin/sh 2>/dev/null), ${v%% multi-call*}"; }
 t nvram get sta_phy_ifnames sta_ifnames
